@@ -236,6 +236,18 @@ function render() {
             <span style="color:var(--green);">${typeof Icons !== 'undefined' ? Icons.location(14) : ''}</span>
             <strong>Drop-off:</strong> ${o.customer_address} (${o.customer_phone || 'N/A'})
           </div>
+          ${o.items && o.items.length ? `
+            <div style="margin:8px 0; padding:6px 0; border-top:1px dashed var(--border); border-bottom:1px dashed var(--border);">
+              <div style="font-size:11px; font-weight:700; color:var(--ink-secondary); text-transform:uppercase; margin-bottom:4px;">Package Items</div>
+              <div style="display:flex; flex-wrap:wrap; gap:6px;">
+                ${o.items.map(it => `
+                  <span style="background:#fff; border:1px solid var(--border); border-radius:6px; padding:3px 8px; font-size:11.5px; font-weight:600;">
+                    ${it.qty} × ${it.name}${it.customization_text ? ` <span style="color:var(--primary); font-size:10px; font-weight:700;">(${it.customization_text})</span>` : ''}
+                  </span>
+                `).join('')}
+              </div>
+            </div>
+          ` : ''}
           <div style="display:flex; justify-content:space-between; align-items:center; font-size:14px; font-weight:800; border-top:1px dashed var(--border); padding-top:8px;">
             <span>Order Value:</span>
             <span style="color:var(--primary);">₹${o.total} (${o.payment_method})</span>

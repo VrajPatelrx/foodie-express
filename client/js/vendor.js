@@ -458,9 +458,16 @@ function renderOrderCard(order, allowAction = true) {
 
       <div style="background:var(--surface-alt); border-radius:var(--radius-sm); padding:10px; margin:8px 0; font-size:13px;">
         ${order.items.map(it => `
-          <div style="display:flex; justify-content:space-between; padding:2px 0;">
-            <span style="font-weight:700;">${it.qty} × ${it.name}</span>
-            <span style="color:var(--ink-secondary);">₹${it.price * it.qty}</span>
+          <div style="padding:4px 0; border-bottom:1px dashed var(--border);">
+            <div style="display:flex; justify-content:space-between; align-items:center;">
+              <span style="font-weight:700;">${it.qty} × ${it.name}</span>
+              <span style="color:var(--ink-secondary); font-weight:600;">₹${it.price * it.qty}</span>
+            </div>
+            ${it.customization_text ? `
+              <div style="font-size:11px; color:var(--primary); font-weight:700; margin-top:2px;">
+                ⚡ ${it.customization_text}
+              </div>
+            ` : ''}
           </div>
         `).join('')}
       </div>

@@ -150,6 +150,8 @@ addColumnIfNotExists('restaurants', 'lat REAL DEFAULT 22.5539');
 addColumnIfNotExists('restaurants', 'lng REAL DEFAULT 72.9515');
 addColumnIfNotExists('menu_items', 'is_available INTEGER DEFAULT 1');
 addColumnIfNotExists('menu_items', 'description TEXT');
+addColumnIfNotExists('menu_items', 'customizations TEXT');
+addColumnIfNotExists('order_items', 'customization_text TEXT');
 addColumnIfNotExists('riders', 'phone TEXT DEFAULT "9876543210"');
 addColumnIfNotExists('riders', 'rating REAL DEFAULT 4.8');
 addColumnIfNotExists('riders', 'earnings REAL DEFAULT 0');
@@ -193,6 +195,96 @@ try {
   }
 } catch (e) {
   console.warn('Profile sync warning:', e.message);
+}
+
+// Seed default customizations for signature dishes if not yet set
+try {
+  const updateCustomization = db.prepare("UPDATE menu_items SET customizations = ? WHERE name = ? AND (customizations IS NULL OR customizations = '')");
+
+  updateCustomization.run(JSON.stringify({
+    variants: [
+      { name: "Regular Gujarati Thali", price: 0 },
+      { name: "Deluxe Special Thali (+ Farsan & Sweet)", price: 50 }
+    ],
+    spice_levels: ["Mild", "Traditional Gujarati (Medium)", "Spicy"],
+    addons: [
+      { name: "Extra Fresh Chaas (Buttermilk)", price: 20 },
+      { name: "Extra Sweet Jalebi (2 pcs)", price: 30 },
+      { name: "Extra Roti Basket (4 pcs)", price: 25 },
+      { name: "Papad & Pickle Set", price: 15 }
+    ]
+  }), 'Gujarati Thali');
+
+  updateCustomization.run(JSON.stringify({
+    variants: [
+      { name: "Plate (250g)", price: 0 },
+      { name: "Family Pack (500g)", price: 55 }
+    ],
+    spice_levels: ["Mild Tadka", "Spicy Fried Chilli Tadka"],
+    addons: [
+      { name: "Fried Salted Green Chillies", price: 15 },
+      { name: "Extra Mint-Coriander Chutney", price: 15 },
+      { name: "Nylon Sev Topping", price: 10 }
+    ]
+  }), 'Khaman Dhokla');
+
+  updateCustomization.run(JSON.stringify({
+    variants: [
+      { name: "Regular 7-inch", price: 0 },
+      { name: "Medium 10-inch", price: 80 },
+      { name: "Large 12-inch", price: 140 }
+    ],
+    spice_levels: ["Classic Mild", "Oregano & Chilli Flakes Medium", "Spicy Peri-Peri"],
+    addons: [
+      { name: "Extra Mozzarella Cheese", price: 40 },
+      { name: "Fresh Basil & Olives", price: 30 },
+      { name: "Spicy Jalapeno Slices", price: 25 },
+      { name: "Cheesy Garlic Dip", price: 25 }
+    ]
+  }), 'Margherita Pizza');
+
+  updateCustomization.run(JSON.stringify({
+    variants: [
+      { name: "Regular 7-inch", price: 0 },
+      { name: "Medium 10-inch", price: 90 },
+      { name: "Large 12-inch", price: 150 }
+    ],
+    spice_levels: ["Classic Italian Mild", "Spicy Herb Tossed"],
+    addons: [
+      { name: "Extra Fresh Paneer Cubes", price: 35 },
+      { name: "Extra Cheese Layer", price: 40 },
+      { name: "Cheesy Garlic Dip", price: 25 }
+    ]
+  }), 'Farmhouse Pizza');
+
+  updateCustomization.run(JSON.stringify({
+    variants: [
+      { name: "Single Dum Bowl (Serves 1)", price: 0 },
+      { name: "Handi Feast (Serves 2)", price: 120 }
+    ],
+    spice_levels: ["Mild Aromatic Dum", "Medium Traditional Masala", "Fiery Extra Spicy Dum"],
+    addons: [
+      { name: "Boondi Raita Bowl", price: 30 },
+      { name: "Extra Mirchi Ka Salan Gravy", price: 25 },
+      { name: "Roasted Masala Papad", price: 15 },
+      { name: "Fried Onions & Mint Garnish", price: 15 }
+    ]
+  }), 'Paneer Dum Biryani');
+
+  updateCustomization.run(JSON.stringify({
+    variants: [
+      { name: "Regular (200g Fafda + 100g Jalebi)", price: 0 },
+      { name: "Jumbo (400g Fafda + 200g Jalebi)", price: 80 }
+    ],
+    spice_levels: ["Mild Besan Chutney", "Spicy Raw Papaya Sambharo"],
+    addons: [
+      { name: "Extra Hot Papaya Sambharo", price: 15 },
+      { name: "Fried Green Chillies", price: 10 },
+      { name: "Extra Desi Ghee Jalebi (100g)", price: 45 }
+    ]
+  }), 'Fafda Jalebi');
+} catch (e) {
+  console.warn('Customization seed notice:', e.message);
 }
 
 module.exports = db;

@@ -176,21 +176,309 @@ async function updateOrderBadges() {
 }
 
 // ----------------------------------------------------
-// CART & PRICING CALCULATIONS
+// CART & PRICING CALCULATIONS (WITH DISH CUSTOMIZATION)
 // ----------------------------------------------------
+function parseCustomizations(raw) {
+  if (!raw) return null;
+  if (typeof raw === 'object') return raw;
+  try {
+    const parsed = JSON.parse(raw);
+    if (parsed && (parsed.variants?.length || parsed.spice_levels?.length || parsed.addons?.length || parsed.crusts?.length)) {
+      return parsed;
+    }
+  } catch (e) {}
+  return null;
+}
+
+function getCartEntriesList() {
+  const list = [];
+  for (const [key, val] of Object.entries(state.cart)) {
+    if (typeof val === 'object' && val !== null) {
+      const menuItem = state.menu.find(m => String(m.id) === String(val.menu_item_id));
+      list.push({
+        key,
+        menu_item_id: val.menu_item_id,
+        name: val.name || (menuItem ? menuItem.name : 'Dish'),
+        qty: val.qty || 1,
+        unitPrice: val.unitPrice || (menuItem ? menuItem.price : 0),
+        customization_text: val.customization_text || ''
+      });
+    } else {
+      const menuItem = state.menu.find(m => String(m.id) === String(key));
+      if (menuItem) {
+        list.push({
+          key,
+          menu_item_id: Number(key),
+          name: menuItem.name,
+          qty: Number(val) || 1,
+          unitPrice: menuItem.price,
+          customization_text: ''
+        });
+      }
+    }
+  }
+  return list;
+}
+
+function getItemTotalCartQty(itemId) {
+  let count = 0;
+  for (const [key, val] of Object.entries(state.cart)) {
+    const mId = typeof val === 'object' && val !== null ? val.menu_item_id : Number(key);
+    if (String(mId) === String(itemId)) {
+      count += typeof val === 'object' && val !== null ? val.qty : Number(val);
+    }
+  }
+  return count;
+}
+
 function cartCount() {
-  return Object.values(state.cart).reduce((a, b) => a + b, 0);
+  return getCartEntriesList().reduce((sum, item) => sum + item.qty, 0);
 }
 
 function cartSubtotal() {
-  let total = 0;
-  for (const [id, qty] of Object.entries(state.cart)) {
-    const item = state.menu.find(m => String(m.id) === String(id));
-    if (item) total += item.price * qty;
-  }
-  return total;
+  return getCartEntriesList().reduce((sum, item) => sum + (item.unitPrice * item.qty), 0);
 }
 const cartTotal = cartSubtotal;
+
+function addItemToCart(item, customOpts = null) {
+  if (!customOpts) {
+    // Check if dish has customizations. If so, open customizer modal!
+    const cust = parseCustomizations(item.customizations);
+    if (cust) {
+      openCustomizationModal(item);
+      return;
+    }
+    // Standard item
+    const key = String(item.id);
+    if (state.cart[key]) {
+      if (typeof state.cart[key] === 'object') {
+        state.cart[key].qty++;
+      } else {
+        state.cart[key]++;
+      }
+    } else {
+      state.cart[key] = {
+        menu_item_id: item.id,
+        name: item.name,
+        qty: 1,
+        unitPrice: item.price,
+        customization_text: ''
+      };
+    }
+  } else {
+    // Adding customized item with hash key
+    const hash = `${customOpts.variantName || ''}_${customOpts.spiceLevel || ''}_${(customOpts.addons || []).join('-')}`.replace(/[^a-zA-Z0-9]/g, '_');
+    const key = `${item.id}_${hash}`;
+    if (state.cart[key]) {
+      state.cart[key].qty++;
+    } else {
+      state.cart[key] = {
+        menu_item_id: item.id,
+        name: item.name,
+        qty: 1,
+        unitPrice: customOpts.unitPrice,
+        customization_text: customOpts.customization_text
+      };
+    }
+  }
+
+  AudioFx.play('click');
+  renderMenu();
+  updateFloatingCart();
+}
+
+function decrementCartItem(itemId) {
+  const matchingKeys = Object.keys(state.cart).filter(k => {
+    const val = state.cart[k];
+    const mId = typeof val === 'object' && val !== null ? val.menu_item_id : Number(k);
+    return String(mId) === String(itemId);
+  });
+
+  if (matchingKeys.length === 0) return;
+
+  const targetKey = matchingKeys[matchingKeys.length - 1];
+  const entry = state.cart[targetKey];
+  if (typeof entry === 'object' && entry !== null) {
+    entry.qty--;
+    if (entry.qty <= 0) delete state.cart[targetKey];
+  } else {
+    state.cart[targetKey]--;
+    if (state.cart[targetKey] <= 0) delete state.cart[targetKey];
+  }
+
+  AudioFx.play('click');
+  renderMenu();
+  updateFloatingCart();
+}
+
+function openCustomizationModal(item) {
+  const cust = parseCustomizations(item.customizations);
+  if (!cust) return;
+
+  const overlay = document.createElement('div');
+  overlay.className = 'modal-overlay';
+  overlay.style.zIndex = '12000';
+
+  const defaultVariant = (cust.variants && cust.variants.length > 0) ? cust.variants[0] : null;
+  const defaultSpice = (cust.spice_levels && cust.spice_levels.length > 0) ? cust.spice_levels[0] : null;
+  const selectedAddons = new Set();
+  let currentVariant = defaultVariant;
+  let currentSpice = defaultSpice;
+
+  function calculateModalPrice() {
+    let p = item.price;
+    if (currentVariant) p += (currentVariant.price || 0);
+    for (const addonName of selectedAddons) {
+      const found = (cust.addons || []).find(a => a.name === addonName);
+      if (found) p += (found.price || 0);
+    }
+    return p;
+  }
+
+  function renderCustomizerContent() {
+    const unitPrice = calculateModalPrice();
+
+    overlay.innerHTML = `
+      <div class="modal-card" style="max-width:460px; width:92%; padding:0; overflow:hidden; border-radius:var(--radius-lg, 16px); text-align:left;">
+        <!-- Header -->
+        <div style="padding:16px 20px; border-bottom:1px solid var(--border); display:flex; justify-content:space-between; align-items:flex-start; background:var(--surface);">
+          <div>
+            <div style="display:flex; align-items:center; gap:6px; margin-bottom:4px;">
+              ${Icons.veg(14)}
+              <span style="font-size:11px; font-weight:700; color:var(--green); text-transform:uppercase;">100% Pure Veg</span>
+            </div>
+            <h3 style="margin:0; font-size:18px; font-weight:800; color:var(--ink);">${item.name}</h3>
+            <div style="font-size:12.5px; color:var(--ink-secondary); margin-top:2px;">Customise as per your taste & preference</div>
+          </div>
+          <button type="button" class="btn-secondary" id="closeCustomizerBtn" style="padding:4px 8px; font-size:12px; border-radius:6px; border:none; cursor:pointer;">✕</button>
+        </div>
+
+        <!-- Body with options -->
+        <div style="padding:16px 20px; max-height:60vh; overflow-y:auto; display:flex; flex-direction:column; gap:18px;">
+          <!-- 1. Variants / Portion Size -->
+          ${cust.variants && cust.variants.length ? `
+            <div>
+              <div style="font-size:12px; font-weight:800; text-transform:uppercase; color:var(--ink-secondary); letter-spacing:0.04em; margin-bottom:8px;">
+                Choose Portion / Size <span style="color:var(--primary); font-size:11px;">(Select 1)</span>
+              </div>
+              <div style="display:flex; flex-direction:column; gap:6px;">
+                ${cust.variants.map(v => `
+                  <label style="display:flex; justify-content:space-between; align-items:center; padding:10px 12px; background:var(--surface-alt); border:1px solid ${currentVariant?.name === v.name ? 'var(--primary)' : 'var(--border)'}; border-radius:8px; cursor:pointer; transition:all 0.15s;">
+                    <div style="display:flex; align-items:center; gap:8px;">
+                      <input type="radio" name="dishVariant" value="${encodeURIComponent(v.name)}" ${currentVariant?.name === v.name ? 'checked' : ''} style="accent-color:var(--primary); width:16px; height:16px;">
+                      <span style="font-size:13px; font-weight:700; color:var(--ink);">${v.name}</span>
+                    </div>
+                    <span style="font-size:12.5px; font-weight:700; color:${v.price > 0 ? 'var(--ink)' : 'var(--ink-secondary)'};">
+                      ${v.price > 0 ? `+₹${v.price}` : 'Standard'}
+                    </span>
+                  </label>
+                `).join('')}
+              </div>
+            </div>
+          ` : ''}
+
+          <!-- 2. Spice Level -->
+          ${cust.spice_levels && cust.spice_levels.length ? `
+            <div>
+              <div style="font-size:12px; font-weight:800; text-transform:uppercase; color:var(--ink-secondary); letter-spacing:0.04em; margin-bottom:8px;">
+                Spice Level & Preparation
+              </div>
+              <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                ${cust.spice_levels.map(sp => `
+                  <button type="button" class="btn-secondary spice-chip ${currentSpice === sp ? 'active' : ''}" data-spice="${encodeURIComponent(sp)}" style="font-size:12px; font-weight:700; padding:6px 14px; border-radius:999px; ${currentSpice === sp ? 'background:var(--primary); color:#fff; border-color:var(--primary);' : 'background:#fff;'}">
+                    ${sp.includes('Spicy') || sp.includes('Fiery') ? '🌶️ ' : sp.includes('Medium') ? '🫚 ' : '🌿 '}${sp}
+                  </button>
+                `).join('')}
+              </div>
+            </div>
+          ` : ''}
+
+          <!-- 3. Add-ons & Extras -->
+          ${cust.addons && cust.addons.length ? `
+            <div>
+              <div style="font-size:12px; font-weight:800; text-transform:uppercase; color:var(--ink-secondary); letter-spacing:0.04em; margin-bottom:8px;">
+                Optional Add-ons & Accompaniments
+              </div>
+              <div style="display:flex; flex-direction:column; gap:6px;">
+                ${cust.addons.map(a => `
+                  <label style="display:flex; justify-content:space-between; align-items:center; padding:9px 12px; background:var(--surface-alt); border:1px solid ${selectedAddons.has(a.name) ? 'var(--primary)' : 'var(--border)'}; border-radius:8px; cursor:pointer; transition:all 0.15s;">
+                    <div style="display:flex; align-items:center; gap:8px;">
+                      <input type="checkbox" class="addon-checkbox" value="${encodeURIComponent(a.name)}" ${selectedAddons.has(a.name) ? 'checked' : ''} style="accent-color:var(--primary); width:16px; height:16px;">
+                      <span style="font-size:13px; font-weight:600; color:var(--ink);">${a.name}</span>
+                    </div>
+                    <span style="font-size:12.5px; font-weight:700; color:var(--primary);">+₹${a.price}</span>
+                  </label>
+                `).join('')}
+              </div>
+            </div>
+          ` : ''}
+        </div>
+
+        <!-- Footer -->
+        <div style="padding:14px 20px; border-top:1px solid var(--border); background:var(--surface); display:flex; justify-content:space-between; align-items:center; gap:12px;">
+          <div>
+            <div style="font-size:11px; color:var(--ink-secondary); font-weight:600;">Total Item Price</div>
+            <div style="font-size:18px; font-weight:800; color:var(--ink);" id="modalLivePriceTag">₹${unitPrice}</div>
+          </div>
+          <button type="button" class="btn-primary" id="confirmCustomizationBtn" style="padding:10px 22px; font-size:13.5px; font-weight:800; border-radius:999px;">
+            Add to Cart • ₹${unitPrice}
+          </button>
+        </div>
+      </div>
+    `;
+
+    bindCustomizerEvents();
+  }
+
+  function bindCustomizerEvents() {
+    overlay.querySelector('#closeCustomizerBtn')?.addEventListener('click', () => overlay.remove());
+
+    overlay.querySelectorAll('input[name="dishVariant"]').forEach(radio => {
+      radio.addEventListener('change', (e) => {
+        const vName = decodeURIComponent(e.target.value);
+        currentVariant = (cust.variants || []).find(v => v.name === vName);
+        renderCustomizerContent();
+      });
+    });
+
+    overlay.querySelectorAll('.spice-chip').forEach(btn => {
+      btn.addEventListener('click', () => {
+        currentSpice = decodeURIComponent(btn.dataset.spice);
+        renderCustomizerContent();
+      });
+    });
+
+    overlay.querySelectorAll('.addon-checkbox').forEach(cb => {
+      cb.addEventListener('change', (e) => {
+        const aName = decodeURIComponent(e.target.value);
+        if (e.target.checked) selectedAddons.add(aName);
+        else selectedAddons.delete(aName);
+        renderCustomizerContent();
+      });
+    });
+
+    overlay.querySelector('#confirmCustomizationBtn')?.addEventListener('click', () => {
+      const parts = [];
+      if (currentVariant && currentVariant.name) parts.push(currentVariant.name);
+      if (currentSpice) parts.push(currentSpice);
+      if (selectedAddons.size > 0) parts.push([...selectedAddons].join(', '));
+
+      addItemToCart(item, {
+        variantName: currentVariant?.name || null,
+        spiceLevel: currentSpice || null,
+        addons: [...selectedAddons],
+        unitPrice: calculateModalPrice(),
+        customization_text: parts.join(' • ')
+      });
+
+      overlay.remove();
+      toast(`Added "${item.name}" with customizations!`, 'success');
+    });
+  }
+
+  renderCustomizerContent();
+  document.body.appendChild(overlay);
+}
 
 function getDeliveryFee() {
   if (state.appliedCoupon && state.appliedCoupon.freeDelivery) return 0;
@@ -653,7 +941,11 @@ function renderMenu() {
 
     <!-- Dishes Grid -->
     <div class="grid cols-2" style="margin-bottom:80px;">
-      ${filteredMenu.map(item => `
+      ${filteredMenu.map(item => {
+        const inCartQty = getItemTotalCartQty(item.id);
+        const cust = parseCustomizations(item.customizations);
+        const isCustomisable = Boolean(cust);
+        return `
         <div class="menu-item-card">
           <div class="info">
             <div style="display:flex; align-items:center; gap:6px; margin-bottom:4px;">
@@ -667,20 +959,22 @@ function renderMenu() {
           <div class="action">
             ${!item.is_available ? `
               <span class="badge" style="background:var(--surface-alt); color:var(--ink-muted); font-size:11px;">Sold Out</span>
-            ` : state.cart[item.id] ? `
+            ` : inCartQty > 0 ? `
               <div class="qty-control">
                 <button class="qty-btn" data-action="dec" data-id="${item.id}">−</button>
-                <span class="qty">${state.cart[item.id]}</span>
+                <span class="qty">${inCartQty}</span>
                 <button class="qty-btn" data-action="inc" data-id="${item.id}">+</button>
               </div>
+              ${isCustomisable ? `<div style="font-size:10px; color:var(--primary); text-align:center; margin-top:3px; font-weight:700;">Customised</div>` : ''}
             ` : `
               <button class="btn-secondary add-btn" data-id="${item.id}" style="padding:7px 18px; border-color:var(--primary); color:var(--primary); font-weight:700; border-radius:var(--radius-sm);">
                 + Add
               </button>
+              ${isCustomisable ? `<div style="font-size:10px; color:var(--ink-secondary); text-align:center; margin-top:3px; font-weight:700;">Customisable</div>` : ''}
             `}
           </div>
         </div>
-      `).join('')}
+      `}).join('')}
     </div>
   `;
 
@@ -699,10 +993,8 @@ function renderMenu() {
   document.querySelectorAll('.add-btn').forEach(btn => {
     btn.addEventListener('click', () => {
       const id = btn.dataset.id;
-      state.cart[id] = 1;
-      AudioFx.play('click');
-      renderMenu();
-      updateFloatingCart();
+      const item = state.menu.find(m => String(m.id) === String(id));
+      if (item) addItemToCart(item);
     });
   });
 
@@ -711,14 +1003,11 @@ function renderMenu() {
       const id = btn.dataset.id;
       const act = btn.dataset.action;
       if (act === 'inc') {
-        state.cart[id] = (state.cart[id] || 0) + 1;
+        const item = state.menu.find(m => String(m.id) === String(id));
+        if (item) addItemToCart(item);
       } else if (act === 'dec') {
-        state.cart[id] = (state.cart[id] || 0) - 1;
-        if (state.cart[id] <= 0) delete state.cart[id];
+        decrementCartItem(id);
       }
-      AudioFx.play('click');
-      renderMenu();
-      updateFloatingCart();
     });
   });
 
@@ -769,6 +1058,34 @@ function openCheckoutModal() {
           <button class="btn-secondary" id="closeModalBtn" style="padding:4px 8px; font-size:12px; border:none; cursor:pointer;">
             ${Icons.close(16)}
           </button>
+        </div>
+
+        <!-- Itemized Order Review -->
+        <div style="background:var(--surface-alt); border:1px solid var(--border); border-radius:var(--radius-sm); padding:10px 12px; margin-bottom:14px;">
+          <div style="font-size:11px; font-weight:700; color:var(--ink-secondary); text-transform:uppercase; margin-bottom:8px; letter-spacing:0.04em; display:flex; justify-content:space-between;">
+            <span>Selected Items (${cartCount()} ${cartCount() === 1 ? 'dish' : 'dishes'})</span>
+            <span style="color:var(--primary); font-weight:700;">${state.activeRestaurant ? state.activeRestaurant.name : 'Kitchen'}</span>
+          </div>
+          <div style="display:flex; flex-direction:column; gap:8px;">
+            ${getCartEntriesList().map(entry => `
+              <div style="display:flex; justify-content:space-between; align-items:flex-start; font-size:13px;">
+                <div style="flex:1; padding-right:8px;">
+                  <div style="font-weight:700; color:var(--ink); display:flex; align-items:center; gap:5px;">
+                    ${Icons.veg(11)}
+                    <span>${entry.name} <span style="color:var(--ink-secondary); font-weight:600;">× ${entry.qty}</span></span>
+                  </div>
+                  ${entry.customization_text ? `
+                    <div style="font-size:11px; color:var(--primary); font-weight:600; margin-top:2px; margin-left:16px;">
+                      ⚡ ${entry.customization_text}
+                    </div>
+                  ` : ''}
+                </div>
+                <div style="font-weight:700; color:var(--ink); font-size:13px; text-align:right;">
+                  ₹${entry.unitPrice * entry.qty}
+                </div>
+              </div>
+            `).join('')}
+          </div>
         </div>
 
         <!-- Contact details -->
@@ -1117,9 +1434,11 @@ function openCheckoutModal() {
         } catch (e) { }
       }
 
-      const items = Object.entries(state.cart).map(([menu_item_id, qty]) => ({
-        menu_item_id: Number(menu_item_id),
-        qty
+      const items = getCartEntriesList().map(entry => ({
+        menu_item_id: entry.menu_item_id,
+        qty: entry.qty,
+        price: entry.unitPrice,
+        customization_text: entry.customization_text || null
       }));
 
       try {
@@ -1239,10 +1558,15 @@ async function renderOrders() {
                 </div>
               </div>
 
-              <div style="margin-bottom:14px;">
+              <div style="margin-bottom:14px; display:flex; flex-wrap:wrap; gap:6px;">
                 ${o.items.map(it => `
-                  <span class="order-item-chip" style="display:inline-flex; align-items:center; gap:4px;">
-                    ${Icons.veg(10)} ${it.name} × ${it.qty}
+                  <span class="order-item-chip" style="display:inline-flex; flex-direction:column; align-items:flex-start; gap:2px; padding:5px 9px;">
+                    <span style="display:inline-flex; align-items:center; gap:4px; font-weight:600;">
+                      ${Icons.veg(10)} ${it.name} × ${it.qty}
+                    </span>
+                    ${it.customization_text ? `
+                      <span style="font-size:10px; color:var(--primary); font-weight:700;">⚡ ${it.customization_text}</span>
+                    ` : ''}
                   </span>
                 `).join('')}
               </div>
@@ -1295,10 +1619,15 @@ async function renderOrders() {
                 </div>
               </div>
 
-              <div style="margin-bottom:12px;">
+              <div style="margin-bottom:12px; display:flex; flex-wrap:wrap; gap:6px;">
                 ${o.items.map(it => `
-                  <span class="order-item-chip" style="display:inline-flex; align-items:center; gap:4px;">
-                    ${Icons.veg(10)} ${it.name} × ${it.qty} (₹${it.price * it.qty})
+                  <span class="order-item-chip" style="display:inline-flex; flex-direction:column; align-items:flex-start; gap:2px; padding:5px 9px;">
+                    <span style="display:inline-flex; align-items:center; gap:4px; font-weight:600;">
+                      ${Icons.veg(10)} ${it.name} × ${it.qty} (₹${it.price * it.qty})
+                    </span>
+                    ${it.customization_text ? `
+                      <span style="font-size:10px; color:var(--primary); font-weight:700;">⚡ ${it.customization_text}</span>
+                    ` : ''}
                   </span>
                 `).join('')}
               </div>
@@ -1504,9 +1833,12 @@ function openReceiptModal(order) {
 
       <div class="card" style="background:var(--surface-alt); padding:12px; margin-bottom:14px;">
         ${order.items.map(it => `
-          <div style="display:flex; justify-content:space-between; font-size:13px; margin-bottom:4px;">
-            <span style="display:inline-flex; align-items:center; gap:4px;">${Icons.veg(10)} ${it.name} × ${it.qty}</span>
-            <span>₹${it.price * it.qty}</span>
+          <div style="display:flex; justify-content:space-between; font-size:13px; margin-bottom:6px; padding-bottom:4px; border-bottom:1px dashed var(--border);">
+            <div style="flex:1; padding-right:8px;">
+              <span style="display:inline-flex; align-items:center; gap:4px; font-weight:600;">${Icons.veg(10)} ${it.name} × ${it.qty}</span>
+              ${it.customization_text ? `<div style="font-size:11px; color:var(--primary); font-weight:600; margin-left:14px; margin-top:2px;">⚡ ${it.customization_text}</div>` : ''}
+            </div>
+            <span style="font-weight:700;">₹${it.price * it.qty}</span>
           </div>
         `).join('')}
         <div style="display:flex; justify-content:space-between; font-size:13px; border-top:1px solid var(--border); padding-top:4px; margin-top:4px;">
@@ -1861,9 +2193,12 @@ function renderTracking(order) {
     <div class="card" style="margin-bottom:18px;">
       <h3 style="font-size:15px; margin-bottom:12px;">Order Summary</h3>
       ${order.items.map(it => `
-        <div style="display:flex; justify-content:space-between; font-size:13px; margin-bottom:6px;">
-          <span style="display:inline-flex; align-items:center; gap:5px;">${Icons.veg(11)} ${it.name} × ${it.qty}</span>
-          <span style="font-weight:600;">₹${it.price * it.qty}</span>
+        <div style="display:flex; justify-content:space-between; font-size:13px; margin-bottom:8px; padding-bottom:6px; border-bottom:1px dashed var(--border);">
+          <div style="flex:1; padding-right:8px;">
+            <span style="display:inline-flex; align-items:center; gap:5px; font-weight:600;">${Icons.veg(11)} ${it.name} × ${it.qty}</span>
+            ${it.customization_text ? `<div style="font-size:11px; color:var(--primary); font-weight:600; margin-left:16px; margin-top:2px;">⚡ ${it.customization_text}</div>` : ''}
+          </div>
+          <span style="font-weight:700;">₹${it.price * it.qty}</span>
         </div>
       `).join('')}
       <div style="border-top:1px solid var(--border); padding-top:8px; margin-top:8px; font-size:13px;">

@@ -606,10 +606,13 @@ app.post('/api/restaurants/:id/menu', authenticateUser, requireRole(['VENDOR', '
   const rest = db.prepare('SELECT id FROM restaurants WHERE id = ?').get(restId);
   if (!rest) return res.status(404).json({ error: 'Restaurant not found' });
 
-  const { name, category, price, is_available, description } = req.body;
+  const { name, category, price, is_available, description, customizations } = req.body;
   const cleanName = sanitizeText(String(name || ''));
   const cleanCategory = sanitizeText(String(category || 'Specialties'));
   const cleanDesc = sanitizeText(String(description || ''));
+  const cleanCustomizations = customizations
+    ? (typeof customizations === 'object' ? JSON.stringify(customizations) : String(customizations))
+    : null;
   const numPrice = Number(price);
 
   if (!cleanName || cleanName.length < 2) {
@@ -621,10 +624,10 @@ app.post('/api/restaurants/:id/menu', authenticateUser, requireRole(['VENDOR', '
 
   const avail = is_available === 0 ? 0 : 1;
   const insert = db.prepare(`
-    INSERT INTO menu_items (restaurant_id, name, category, price, veg, is_available, description)
-    VALUES (?, ?, ?, ?, 1, ?, ?)
+    INSERT INTO menu_items (restaurant_id, name, category, price, veg, is_available, description, customizations)
+    VALUES (?, ?, ?, ?, 1, ?, ?, ?)
   `);
-  const info = insert.run(restId, cleanName, cleanCategory, numPrice, avail, cleanDesc);
+  const info = insert.run(restId, cleanName, cleanCategory, numPrice, avail, cleanDesc, cleanCustomizations);
 
   const newItem = {
     id: info.lastInsertRowid,
@@ -634,7 +637,8 @@ app.post('/api/restaurants/:id/menu', authenticateUser, requireRole(['VENDOR', '
     price: numPrice,
     veg: 1,
     is_available: avail,
-    description: cleanDesc
+    description: cleanDesc,
+    customizations: cleanCustomizations
   };
 
   io.emit('menu:update', { restaurant_id: Number(restId) });
@@ -647,10 +651,13 @@ app.patch('/api/menu-items/:id', authenticateUser, requireRole(['VENDOR', 'ADMIN
   const item = db.prepare('SELECT * FROM menu_items WHERE id = ?').get(req.params.id);
   if (!item) return res.status(404).json({ error: 'Dish not found' });
 
-  const { name, category, price, is_available, description } = req.body;
+  const { name, category, price, is_available, description, customizations } = req.body;
   const cleanName = name !== undefined ? sanitizeText(String(name)) : item.name;
   const cleanCat = category !== undefined ? sanitizeText(String(category)) : item.category;
   const cleanDesc = description !== undefined ? sanitizeText(String(description)) : (item.description || '');
+  const cleanCustomizations = customizations !== undefined
+    ? (customizations ? (typeof customizations === 'object' ? JSON.stringify(customizations) : String(customizations)) : null)
+    : item.customizations;
   const numPrice = price !== undefined ? Number(price) : item.price;
   const avail = is_available !== undefined ? (is_available ? 1 : 0) : item.is_available;
 
@@ -663,9 +670,9 @@ app.patch('/api/menu-items/:id', authenticateUser, requireRole(['VENDOR', 'ADMIN
 
   db.prepare(`
     UPDATE menu_items
-    SET name = ?, category = ?, price = ?, is_available = ?, description = ?
+    SET name = ?, category = ?, price = ?, is_available = ?, description = ?, customizations = ?
     WHERE id = ?
-  `).run(cleanName, cleanCat, numPrice, avail, cleanDesc, item.id);
+  `).run(cleanName, cleanCat, numPrice, avail, cleanDesc, cleanCustomizations, item.id);
 
   const updated = db.prepare('SELECT * FROM menu_items WHERE id = ?').get(item.id);
   io.emit('menu:update', { restaurant_id: item.restaurant_id });
@@ -799,9 +806,18 @@ app.post('/api/orders', (req, res) => {
     if (menuItem.is_available === 0) {
       return res.status(400).json({ error: `Dish "${menuItem.name}" is currently sold out. Please remove it from your cart.` });
     }
-    const lineTotal = menuItem.price * it.qty;
+    const unitPrice = (it.price !== undefined && !isNaN(Number(it.price)) && Number(it.price) >= menuItem.price)
+      ? Number(it.price)
+      : menuItem.price;
+    const lineTotal = unitPrice * it.qty;
     subtotal += lineTotal;
-    resolvedItems.push({ menu_item_id: menuItem.id, name: menuItem.name, price: menuItem.price, qty: it.qty });
+    resolvedItems.push({
+      menu_item_id: menuItem.id,
+      name: menuItem.name,
+      price: unitPrice,
+      qty: it.qty,
+      customization_text: it.customization_text ? sanitizeText(String(it.customization_text)) : null
+    });
   }
 
   const isFreeDel = cleanCoupon === 'FREEDEL';
@@ -823,9 +839,9 @@ app.post('/api/orders', (req, res) => {
   );
   const orderId = info.lastInsertRowid;
 
-  const insertItem = db.prepare('INSERT INTO order_items (order_id, menu_item_id, name, price, qty) VALUES (?, ?, ?, ?, ?)');
+  const insertItem = db.prepare('INSERT INTO order_items (order_id, menu_item_id, name, price, qty, customization_text) VALUES (?, ?, ?, ?, ?, ?)');
   for (const it of resolvedItems) {
-    insertItem.run(orderId, it.menu_item_id, it.name, it.price, it.qty);
+    insertItem.run(orderId, it.menu_item_id, it.name, it.price, it.qty, it.customization_text);
   }
 
   logStatus(orderId, 'PLACED', 'Order placed by customer');
